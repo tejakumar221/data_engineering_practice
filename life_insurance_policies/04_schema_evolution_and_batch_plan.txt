@@ -1,0 +1,17 @@
+SCHEMA EVOLUTION — ADD ONE NEW COLUMN IN EACH ALTERNATE BATCH
+
+Base full-load CSV: 24 columns.
+Batch 01: 24 columns, new/updated policy and transaction data.
+Batch 02: 25 columns; adds autopay_enabled (TRUE/FALSE).
+Batch 03: 25 columns; retains autopay_enabled.
+Batch 04: 26 columns; adds customer_segment (STANDARD/PREFERRED/PREMIER).
+Batch 05: 26 columns; retains columns.
+Batch 06: 27 columns; adds payment_channel (UPI/NET_BANKING/CARD/AUTO_DEBIT/CASH).
+Batch 07: 27 columns; retains columns.
+Batch 08: 28 columns; adds policy_risk_band (LOW/MEDIUM/HIGH).
+Batch 09: 28 columns; retains columns.
+Batch 10: 29 columns; adds renewal_flag (TRUE/FALSE).
+
+No columns are removed or renamed. All newly added fields are optional and only apply to batches where present. Fields used for current/policyholder SCD2 history remain in the original 24 columns.
+
+Each incremental batch contains approx. 4,500 rows, mixes new transaction IDs and updates to prior IDs, new policies, changes in existing policy and policyholder attributes, and deliberate quality defects. Numeric ordering matters.

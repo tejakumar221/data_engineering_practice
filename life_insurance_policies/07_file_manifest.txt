@@ -1,0 +1,31 @@
+LIFE INSURANCE POLICIES — VERIFIED FILE MANIFEST
+All values synthetic. Size cap: 25 MB.
+
+Filename | raw row count | columns | size (bytes)
+life_insurance_policies_full_load.csv | 28,100 | 24 | 7,496,663
+life_insurance_policies_batch_01.csv | 4,510 | 24 | 1,207,609
+life_insurance_policies_batch_02.csv | 4,510 | 25 | 1,231,643
+life_insurance_policies_batch_03.csv | 4,510 | 25 | 1,233,047
+life_insurance_policies_batch_04.csv | 4,510 | 26 | 1,272,726
+life_insurance_policies_batch_05.csv | 4,510 | 26 | 1,272,925
+life_insurance_policies_batch_06.csv | 4,510 | 27 | 1,303,420
+life_insurance_policies_batch_07.csv | 4,510 | 27 | 1,303,707
+life_insurance_policies_batch_08.csv | 4,510 | 28 | 1,326,359
+life_insurance_policies_batch_09.csv | 4,510 | 28 | 1,326,222
+life_insurance_policies_batch_10.csv | 4,510 | 29 | 1,350,836
+
+Total raw rows: 73,200
+CSV bytes: 20,325,157
+
+Deliberately injected data-quality issues (total injected modifications, not guaranteed distinct rejected rows):
+bad_payment_status: 60
+bad_transaction_date: 60
+invalid_policy_status: 60
+negative_payment: 60
+negative_premium: 60
+null_last_updated: 60
+null_policy_id: 60
+null_transaction_id: 60
+payment_exceeds_premium: 60
+Duplicates deliberately added: 100 in full load; 30 in each incremental batch (may duplicate already-invalid rows).
+Raw counts are physical CSV rows; successful Silver counts are not provided as fixed assertions because rules, ordering and update resolution affect totals.

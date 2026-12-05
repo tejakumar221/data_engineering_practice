@@ -1,0 +1,85 @@
+AVIVA-INSPIRED LIFE INSURANCE — BUSINESS RULES (FIXED DATASET)
+================================================================
+All records are SYNTHETIC. These are requirements for hands-on PySpark/Delta implementation, not claims about Aviva's actual systems.
+
+SECTION 1 — BUSINESS CONTEXT AND GRAIN
+--------------------------------------
+BR01. Source is a single flat life-insurance transaction dataset. It contains transaction details plus the policy, policyholder, coverage and agent attributes observed on each row.
+BR02. Source event key = transaction_id. A previously seen transaction_id in an incremental batch is a correction/update, not a new transaction.
+BR03. Silver target grain = exactly ONE latest accepted record per transaction_id (SCD Type 1).
+BR04. Policy business key = policy_id; policyholder business key = policyholder_id. One policyholder can have multiple policies; one policy can have multiple transactions.
+BR05. Watermark/source-change timestamp = last_updated. Event timestamp = transaction_date. SCD2 entity effective timestamps = policy_last_modified_at and policyholder_last_modified_at. DO NOT treat these timestamps as interchangeable.
+BR06. Initial source schema = 24 columns, as defined in 05_source_schema_dictionary.txt. New columns appear in batches 02/04/06/08/10 and remain thereafter.
+
+SECTION 2 — SOURCE TO BRONZE (RAW INGESTION)
+-------------------------------------------
+B01. Extract ONLY *.csv files from the GitHub dataset folder into Unity Catalog Volume source/. Leave all *.txt requirement files in GitHub.
+B02. Identify full-load file by exact full-load naming pattern; identify incremental files by batch_01 to batch_10 naming pattern, and sort by the numerical batch number.
+B03. Preserve EVERY source row in raw Bronze, including nulls, duplicates and invalid values. Add source_filename, batch_id, ingestion_timestamp, and a stable raw row identifier for tie-breaking/reconciliation.
+B04. Bronze row count for a successfully staged file must equal its physical CSV data-row count (exclude CSV header). Validate against 07_file_manifest.txt.
+B05. Use processed_files_control to skip already-successful files; do not infer file processing status from file existence alone.
+B06. Track source, Bronze, accepted, invalid, duplicate, update, insert and stale counts separately. Invalid source rows must remain auditable.
+
+SECTION 3 — BRONZE TO SILVER (NUMBERED, CODEABLE RULES)
+-----------------------------------------------------
+S01. transaction_id IS NOT NULL AND TRIM(transaction_id) != ''. (Required event business key.)
+S02. policy_id IS NOT NULL AND TRIM(policy_id) != ''.
+S03. policyholder_id IS NOT NULL AND TRIM(policyholder_id) != ''.
+S04. agent_id, coverage_id, branch_id, source_system and transaction_type must be non-null and non-empty.
+S05. last_updated must be non-null and parse as a valid TIMESTAMP.
+S06. transaction_date must be non-null and parse as a valid TIMESTAMP.
+S07. policy_last_modified_at and policyholder_last_modified_at must be non-null valid TIMESTAMPs; these drive SCD2 entity version ordering.
+S08. policy_start_date and policy_end_date must be valid DATEs; policy_end_date >= policy_start_date.
+S09. premium_amount must cast to DECIMAL(12,2) and be strictly > 0.
+S10. payment_amount must cast to DECIMAL(12,2) and satisfy 0 <= payment_amount <= premium_amount.
+S11. policy_status must be in ('ACTIVE','LAPSED','SUSPENDED','CANCELLED').
+S12. transaction_type must be in ('PREMIUM_PAYMENT','PREMIUM_DUE','POLICY_ISSUED','RENEWAL').
+S13. payment_status must be in ('PAID','PARTIAL','UNPAID').
+S14. payment_status and amount must agree: PAID => payment_amount = premium_amount; PARTIAL => 0 < payment_amount < premium_amount; UNPAID => payment_amount = 0.
+S15. If payment_amount > 0, payment_date must be a valid DATE and payment_date <= TO_DATE(last_updated). If payment_amount = 0, payment_date must be empty/NULL.
+S16. coverage_type must be in ('TERM_LIFE','WHOLE_LIFE','ENDOWMENT','ULIP').
+S17. source_system must be in ('POLICY_ADMIN','PREMIUM_BILLING','CRM').
+S18. Reject any row failing S01-S17 from Silver. Keep it in Bronze and write its transaction_id/source_file/reason_code to rejection/audit tracking. A row may have multiple reasons.
+S19. Deduplicate VALID rows in EACH source batch by transaction_id; retain the row with MAX(last_updated). For equal timestamps, apply a fixed deterministic tie-breaker (e.g., stable raw-row identifier), not an arbitrary first row.
+S20. Full load: create Silver with exactly one accepted/latest row per transaction_id. Incremental load: MERGE on target.transaction_id = source.transaction_id.
+S21. On MERGE MATCHED: UPDATE only when source.last_updated > target.last_updated. On NOT MATCHED: INSERT. If source.last_updated <= target.last_updated, leave the target unchanged and report stale/unchanged skip.
+S22. A late transaction_date alone is NOT a rejection. A source record can arrive later than its business event, provided it passes S01-S17 and update ordering in S21.
+S23. No accepted transaction_id may be NULL or duplicated in Silver. Validate COUNT(*) = COUNT(DISTINCT transaction_id) after each successful batch.
+S24. Schema evolution: add ONLY approved optional columns; populate NULL for historical rows with absent fields, and do not lose previously added columns. Values should be checked using the allowed sets in SECTION 5.
+
+SECTION 4 — GOLD ENTITY AND FACT RULES (KEEP SEPARATE FROM SILVER)
+-----------------------------------------------------------------
+D01. dim_policy business key = policy_id. SCD Type 2 tracked columns: policy_status, coverage_id, coverage_type, premium_amount. New tracked state = close prior active version and insert new active version with a NEW policy_sk.
+D02. dim_policyholder business key = policyholder_id. SCD Type 2 tracked columns: policyholder_city, policyholder_state. New tracked state = close prior active version and insert new active version with a NEW policyholder_sk.
+D03. SCD2 version columns: effective_start, effective_end, is_active, and a unique surrogate key. Validity interval = [effective_start, effective_end). Exactly one active version for each business key, with no overlaps.
+D04. Use policy_last_modified_at for policy version ordering; use policyholder_last_modified_at for policyholder version ordering. An unchanged state must not create a new version; an older observation must not roll back newer state.
+D05. dim_agent key = agent_id and dim_coverage key = coverage_id. Both are SCD Type 1 with one current row per key.
+D06. Each of the four DIMENSION notebooks must handle both the initial and incremental load, writing to the SAME dimension table. Run four independent Dimension tasks in parallel for a given processed batch.
+F01. fact_policy_transactions grain = ONE row per transaction_id. MERGE by transaction_id; no duplicate facts.
+F02. Required fact identifiers = transaction_id, policy_id, policy_sk, policyholder_sk, agent_sk, coverage_sk, branch_id. Preserve transaction_type, transaction_date, payment_date, payment_status, premium_amount, payment_amount and last_updated.
+F03. For policy_sk and policyholder_sk use the SCD2 version valid at transaction_date IF trustworthy time history exists. Never join all historical versions on the business key alone. Unmatched/ambiguous historical rows must be flagged, not assigned the latest version silently.
+F04. Update fact attributes and relevant surrogate keys when an accepted transaction correction or validated history adjustment changes their values. Fact is NOT itself an SCD2 table.
+F05. Build or refresh Gold KPIs only after all Dimension tasks and Fact processing succeed. Requirements are precisely defined in 02_kpi_requirements.txt.
+
+SECTION 5 — APPROVED SCHEMA EVOLUTION VALUES
+---------------------------------------------
+E01. Batch 02 adds autopay_enabled: 'TRUE' or 'FALSE' (optional; retain in later batches).
+E02. Batch 04 adds customer_segment: 'STANDARD','PREFERRED','PREMIER' (optional).
+E03. Batch 06 adds payment_channel: 'UPI','NET_BANKING','CARD','AUTO_DEBIT','CASH' (optional).
+E04. Batch 08 adds policy_risk_band: 'LOW','MEDIUM','HIGH' (optional).
+E05. Batch 10 adds renewal_flag: 'TRUE' or 'FALSE' (optional).
+E06. Do not remove or rename existing columns. Cast boolean-like source strings explicitly. An optional field can be NULL for older files/records.
+
+SECTION 6 — INCREMENTAL ORCHESTRATION / VALIDATION
+--------------------------------------------------
+I01. Process incremental files in numeric order, Batch 01 through Batch 10. For Each concurrency = 1; sorting must happen before For Each.
+I02. Full-load If/Else decision uses persistent pipeline initialization/control status, not simply existence of a full-load CSV.
+I03. Each file's chain: Source CSV -> Bronze -> Silver SCD1 -> 4 parallel Gold Dimensions -> Fact -> KPIs -> validation -> watermark and processed-file SUCCESS commit.
+I04. Reuse the same Gold notebooks/tables for full/incremental modes, controlled by a load_mode/job parameter. No duplicate per-dimension incremental notebooks.
+I05. Only update committed watermark and mark a file SUCCESS after all required processing and validations have succeeded. A rerun must not duplicate accepted events or historical versions.
+I06. Keep separate audit counts for source_rows, bronze_rows, rejected_rows, duplicate_rows, silver_inserts, silver_updates, stale_skips, active_policy_versions, active_policyholder_versions, fact_rows and KPI reconciliation.
+I07. Real production-grade retries, exactly-once cross-table commits and late-history correction require separate explicit testing; do not claim these are guaranteed by a basic MERGE.
+
+NOTE ON DATASET REALISM
+-----------------------
+The source CSV is a denormalized observation, not a full history/CDC record. Deriving a trusted point-in-time entity history may be impossible for some older events. Log those mismatches and do not manufacture historical states. See 03_scd2_and_late_data.txt.

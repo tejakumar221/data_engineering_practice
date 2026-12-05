@@ -1,0 +1,35 @@
+SOURCE FIELD DICTIONARY — INITIAL 24 COLUMNS
+
+transaction_id | STRING | Unique business ID of a transaction/event observation (repeats across batches for updates)
+policy_id | STRING | Policy business key for dim_policy
+policyholder_id | STRING | Customer business key for dim_policyholder
+policyholder_name | STRING | Synthetic person's display name
+policyholder_city | STRING | Observed city; SCD2 tracked
+policyholder_state | STRING | Observed state; SCD2 tracked
+agent_id | STRING | Insurance agent business key
+agent_name | STRING | Synthetic agent name
+coverage_id | STRING | Coverage type business key
+coverage_type | STRING | TERM_LIFE/WHOLE_LIFE/ENDOWMENT/ULIP
+policy_status | STRING | ACTIVE/LAPSED/SUSPENDED/CANCELLED; SCD2 tracked
+policy_start_date | DATE yyyy-MM-dd | Policy effective start
+policy_end_date | DATE yyyy-MM-dd | Contract expiry date
+premium_amount | DECIMAL(12,2) | Policy's premium amount; SCD2 tracked; synthetic INR
+payment_amount | DECIMAL(12,2) | Payment amount attributable to transaction, zero permitted
+payment_status | STRING | PAID/PARTIAL/UNPAID
+payment_date | DATE yyyy-MM-dd or blank | Date of actual payment
+transaction_type | STRING | PREMIUM_PAYMENT/PREMIUM_DUE/POLICY_ISSUED/RENEWAL
+transaction_date | TIMESTAMP yyyy-MM-dd HH:mm:ss | Event/business time
+policy_last_modified_at | TIMESTAMP | Effective modification time of policy entity attributes
+policyholder_last_modified_at | TIMESTAMP | Effective modification time of policyholder entity attributes
+last_updated | TIMESTAMP | Source record update/arrival time for ingestion
+source_system | STRING | POLICY_ADMIN/PREMIUM_BILLING/CRM
+branch_id | STRING | Synthetic branch ID for reporting
+
+INCREMENTAL ADDITIONS
+Batch 02: autopay_enabled | BOOLEAN-like STRING | TRUE/FALSE
+Batch 04: customer_segment | STRING | STANDARD/PREFERRED/PREMIER
+Batch 06: payment_channel | STRING | UPI/NET_BANKING/CARD/AUTO_DEBIT/CASH
+Batch 08: policy_risk_band | STRING | LOW/MEDIUM/HIGH
+Batch 10: renewal_flag | BOOLEAN-like STRING | TRUE/FALSE
+
+Note: String booleans should be cast explicitly. Read all CSV values with a controlled source schema (or schema alignment) rather than relying on unconstrained inferSchema for evolving data.

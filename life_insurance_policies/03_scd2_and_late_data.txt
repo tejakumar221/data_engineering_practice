@@ -1,0 +1,21 @@
+SCD TYPE 2 AND LATE DATA — REQUIRED TEST CASES
+
+T01 First seen policy_id/holder_id -> create first active row, effective_start derived from respective entity modification timestamp where reliable.
+T02 Updated policy_status -> expire active version, insert changed policy version with new surrogate key.
+T03 Updated coverage_id/coverage_type -> new policy dimension version.
+T04 Updated premium_amount -> new policy dimension version.
+T05 Updated policyholder_city/state -> expire previous holder state and insert changed version. Other policies belonging to that holder must not create duplicate holder versions.
+T06 Repeat unchanged attributes -> no new SCD2 version.
+T07 Stale policy or holder snapshot -> do not regress active version. Quarantine/reconcile if version conflicts with previously established history.
+T08 New transaction with older transaction_date but newer last_updated -> accept after validation; assign historical keys only when valid history exists.
+T09 A corrected old transaction_id with newer last_updated -> SCD1 Silver update, fact update without duplicate transaction.
+T10 Replay the same CSV -> skip based on SUCCESS ledger; ensure idempotent outputs.
+T11 Missing/invalid required field -> retain raw Bronze and report rejection reason.
+T12 Incremental schema additions -> widen approved schemas while keeping earlier records readable as NULL for absent fields.
+
+HISTORICAL CONSISTENCY WARNING
+This flat sample is designed for practicing SCD2 and late-arriving data, NOT as a complete CDC audit of all historical entity states. An event row carries an observation of policy/holder attributes, which may be from the current operational snapshot rather than a proven as-of-event snapshot. Use entity modification timestamps to construct an ordered valid history; when a late event predates an established version and no trusted earlier version exists, flag it for investigation rather than inventing state history.
+
+Initial baseline may only establish one state per entity. A late-arriving record predating the first available trusted version can be unmatched. Track it in an exceptions table; do not force latest surrogate keys for historical lookup.
+
+SCD2 event time: policy_last_modified_at / policyholder_last_modified_at for entity changes. Fact event time: transaction_date. These are not interchangeable.

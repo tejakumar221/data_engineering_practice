@@ -1,0 +1,134 @@
+AVIVA-INSPIRED LIFE INSURANCE — GOLD KPI REQUIREMENTS
+====================================================
+Dataset is synthetic. These are explicit business questions and implementation rules.
+
+GOLD DATA SOURCES (EXPECTED)
+----------------------------
+- dim_policy: policy_id, policy_sk, policy_status, coverage_id, premium_amount, effective_start, effective_end, is_active.
+- dim_policyholder: policyholder_id, policyholder_sk, policyholder_city, policyholder_state, effective_start, effective_end, is_active.
+- dim_agent: agent_id, agent_sk, agent_name.
+- dim_coverage: coverage_id, coverage_sk, coverage_type.
+- fact_policy_transactions: transaction_id, policy_id, policy_sk, policyholder_sk, agent_sk, coverage_sk, branch_id, transaction_type, transaction_date, payment_date, payment_status, premium_amount, payment_amount, last_updated.
+
+KPI 01 — CURRENT ACTIVE POLICY COUNT
+Business question: How many insurance policies are ACTIVE now?
+Source table: dim_policy.
+Filter: is_active = TRUE AND policy_status = 'ACTIVE'.
+Calculation: COUNT(DISTINCT policy_id).
+Grouping/grain: one overall summary row.
+Output table: gold_kpi_policy_overview; output column: active_policy_count.
+Business meaning: Current active-policy portfolio, NOT total historical versions.
+
+KPI 02 — TOTAL PREMIUM COLLECTED
+Business question: What amount was collected from policyholders?
+Source table: fact_policy_transactions.
+Filter: transaction_type IN ('PREMIUM_PAYMENT','RENEWAL') AND payment_amount > 0.
+Calculation: SUM(payment_amount) using one current fact row per transaction_id (no double counting corrected transactions).
+Grouping/grain: one overall summary row.
+Output table: gold_kpi_policy_overview; output column: total_premium_collected.
+Business meaning: Total payment amount in the accepted transaction data; synthetic INR.
+
+KPI 03 — PREMIUM COLLECTED BY MONTH
+Business question: What is the month-wise premium collection trend?
+Source table: fact_policy_transactions.
+Filter: transaction_type IN ('PREMIUM_PAYMENT','RENEWAL') AND payment_amount > 0 AND payment_date IS NOT NULL.
+Calculation: SUM(payment_amount).
+Grouping/grain: DATE_TRUNC('MONTH',payment_date); one row per payment_month.
+Output table: gold_kpi_monthly_premium; columns: payment_month, total_premium_collected, payment_transaction_count (COUNT DISTINCT transaction_id).
+Business meaning: Monthly payments based on actual payment date (not update/ingestion date).
+
+KPI 04 — PREMIUM COLLECTED BY COVERAGE TYPE
+Business question: Which insurance coverage types collect the most premium?
+Source tables: fact_policy_transactions JOIN dim_coverage ON coverage_sk.
+Filter: transaction_type IN ('PREMIUM_PAYMENT','RENEWAL') AND payment_amount > 0.
+Calculation: SUM(fact.payment_amount); COUNT(DISTINCT fact.transaction_id).
+Grouping/grain: coverage_type; one row per coverage_type.
+Output table: gold_kpi_coverage_premium; columns: coverage_type, total_premium_collected, payment_transaction_count.
+Business meaning: Coverage-wise contribution for accepted payments. Use transaction's applicable coverage_sk, not current policy's coverage when histories differ.
+
+KPI 05 — PREMIUM COLLECTED BY BRANCH
+Business question: Which branch collects the most premium?
+Source table: fact_policy_transactions.
+Filter: transaction_type IN ('PREMIUM_PAYMENT','RENEWAL') AND payment_amount > 0.
+Calculation: SUM(payment_amount); COUNT(DISTINCT transaction_id).
+Grouping/grain: branch_id; one row per branch_id; sort total_premium_collected DESC for ranking.
+Output table: gold_kpi_branch_premium; columns: branch_id, total_premium_collected, payment_transaction_count.
+Business meaning: Branch contribution to collected premiums.
+
+KPI 06 — PENDING PREMIUM IN DUE OBSERVATIONS
+Business question: How much of the observed premium-due amount remains unpaid?
+Source table: fact_policy_transactions.
+Filter: transaction_type = 'PREMIUM_DUE'.
+Calculation: SUM(premium_amount - payment_amount).
+Grouping/grain: one overall summary row.
+Output table: gold_kpi_policy_overview; output column: observed_pending_premium_amount.
+Business meaning: Outstanding amount across accepted DUE transaction observations, NOT a formal policy/invoice accounts-receivable balance. Do not combine this measure with premium-collected payments and call it net receivable.
+
+KPI 07 — CURRENT ACTIVE POLICIES BY POLICYHOLDER STATE
+Business question: Which states have the most currently ACTIVE policies?
+Source tables: dim_policy (active policies), a DISTINCT policy_id -> policyholder_id mapping from the accepted current Silver policy records, and dim_policyholder (current version).
+Filter: dim_policy.is_active=TRUE AND dim_policy.policy_status='ACTIVE' AND dim_policyholder.is_active=TRUE.
+Calculation: COUNT(DISTINCT policy_id).
+Grouping/grain: policyholder_state; one row per state; sort policy_count DESC.
+Output table: gold_kpi_active_policies_by_state; columns: policyholder_state, active_policy_count.
+Business meaning: CURRENT-state portfolio distribution, not historical state at policy issuance. Mapping must have one resolved policyholder per policy.
+
+KPI 08 — CURRENT POLICIES BY STATUS
+Business question: How many policies are ACTIVE, LAPSED, SUSPENDED and CANCELLED today?
+Source table: dim_policy.
+Filter: is_active = TRUE.
+Calculation: COUNT(DISTINCT policy_id).
+Grouping/grain: policy_status; one row per allowed status.
+Output table: gold_kpi_policy_status; columns: policy_status, policy_count.
+Business meaning: Current policy lifecycle distribution, not historical versions.
+
+KPI 09 — POLICY SCD2 CHANGE COUNT
+Business question: How often do tracked policy attributes change?
+Source table: dim_policy.
+Filter: all historical and active versions for each policy_id.
+Calculation: SUM(MAX(version_count_for_policy - 1, 0)) across policy_id; where version_count_for_policy=COUNT(*) for that policy.
+Grouping/grain: one overall row; optional policy_id drill-down.
+Output table: gold_kpi_change_audit; output column: policy_attribute_change_count.
+Business meaning: Count of policy version transitions; the first version for a policy is not a change.
+
+KPI 10 — POLICYHOLDER ADDRESS CHANGE COUNT
+Business question: How frequently have policyholders changed city or state?
+Source table: dim_policyholder.
+Filter: all historical and active versions for each policyholder_id.
+Calculation: SUM(MAX(version_count_for_holder - 1, 0)) across policyholder_id.
+Grouping/grain: one overall row.
+Output table: gold_kpi_change_audit; output column: policyholder_address_change_count.
+Business meaning: Count of unique policyholder address-version transitions, not multiplied by the number of policies owned.
+
+KPI 11 — MONTHLY TRANSACTION VOLUME BY TYPE
+Business question: How many unique accepted transactions occur monthly and by type?
+Source table: fact_policy_transactions.
+Filter: transaction_date IS NOT NULL.
+Calculation: COUNT(DISTINCT transaction_id).
+Grouping/grain: DATE_TRUNC('MONTH',transaction_date), transaction_type; one row per month and type.
+Output table: gold_kpi_monthly_transactions; columns: transaction_month, transaction_type, transaction_count.
+Business meaning: Operational transaction volume by event month, unaffected by repeat source updates to a transaction_id.
+
+KPI 12 — AVERAGE PAYMENT VALUE
+Business question: What is the average successful positive payment amount?
+Source table: fact_policy_transactions.
+Filter: transaction_type IN ('PREMIUM_PAYMENT','RENEWAL') AND payment_amount > 0.
+Calculation: SUM(payment_amount) / COUNT(DISTINCT transaction_id), equivalent to AVG(payment_amount) when one fact row exists per ID.
+Grouping/grain: one overall row.
+Output table: gold_kpi_policy_overview; output column: average_payment_amount.
+Business meaning: Average per qualifying payment transaction, NOT average per policyholder or policy.
+
+MANDATORY GOLD VALIDATION / RECONCILIATION
+------------------------------------------
+V01. Every fact transaction_id must be unique and non-null.
+V02. For dim_policy and dim_policyholder, each business key must have exactly one active SCD2 version and no overlapping validity intervals.
+V03. For historical fact lookups, exactly one valid SCD2 version should match each trusted event time. Record unmatched/ambiguous exceptions separately; do not mask them.
+V04. Reconcile KPI 02 = SUM qualifying fact.payment_amount; KPI 03 sum across payment_month = KPI 02 when all qualifying payments have a valid payment_date.
+V05. Reconcile KPI 04 coverage sum and KPI 05 branch sum to KPI 02 when all qualifying facts have valid mapped coverage and branch IDs.
+V06. Reconcile KPI 01 = KPI 08 count where policy_status='ACTIVE'. KPI 07 sum of active-policy counts equals KPI 01 if each current active policy has one valid policyholder mapping.
+V07. KPI 09 / KPI 10 must equal the counts of SCD2 transitions from the respective Dimension history, excluding initial versions.
+V08. Rerunning a successful batch must not double-count transactions or SCD2 transitions; refresh KPIs only after successfully processed and validated Gold.
+
+IMPLEMENTATION NOTE
+-------------------
+This synthetic transaction CSV is flat and may not prove a complete historical master timeline. State explicitly where a KPI is a current-state measure versus as-of-event measure. Temporal joins requiring unproven historical state must report exceptions; do not invent missing versions.

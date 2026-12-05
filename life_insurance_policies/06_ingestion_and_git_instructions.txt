@@ -1,0 +1,17 @@
+GIT AND INGESTION DESIGN
+
+Dataset repository: https://github.com/tejakumar221/data_engineering_practice
+Expected folder: datasets/life_insurance_policies/
+Project code repository: https://github.com/tejakumar221/data_engineering_projects
+Project code feature branch: feature/aviva-life-insurance
+
+Keep this dataset folder under 25 MB including all CSV and TXT. Never store confidential client records or credentials.
+CSV files: one full-load file and ten incremental batches. TXT: human-readable business rules, KPIs, dictionaries, tests and manifest.
+
+On Databricks, use a Git folder checkout of the dataset repository or an authenticated extract appropriate to your GitHub access method. Discover filenames by .csv suffix and agreed naming conventions. Use dbutils.fs or workspace file APIs appropriate to the actual path (Git workspace files are not Unity Catalog Volumes). Copy/stage eligible CSVs to /Volumes/<catalog>/<schema>/<volume>/source/; never copy .txt into the raw-data ingestion folder.
+
+Source folder holds CSV. Bronze folder/table holds raw Delta records, not the extracted CSV copies. Do not mix raw CSV files with Delta transaction logs.
+
+File arrival triggering on a Volume only works when files reach that Volume; new commits to GitHub do not themselves signal a Databricks Volume file arrival. Use a scheduled Job or a separately designed extraction step to move files before relying on Volume file-arrival triggers. Do not label a GitHub push as a deployed Job or a completed ingestion.
+
+For Each processes sequential files with concurrency=1, but the discover task must return them already sorted. A multi-step per-file DAG with four parallel dimensions belongs in a separate child Lakeflow Job invoked via Run Job task.
